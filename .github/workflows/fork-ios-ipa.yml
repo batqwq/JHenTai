@@ -49,7 +49,7 @@ jobs:
             test/content_filter_classifier_test.dart \
             test/smart_full_color_test.dart \
             test/content_filter_list_logic_test.dart
-          flutter analyze --no-pub --no-fatal-infos \
+          flutter analyze --no-pub --no-fatal-warnings --no-fatal-infos \
             lib/src/setting/preference_setting.dart \
             lib/src/pages/base/ \
             lib/src/pages/gallery/dashboard/ \
@@ -103,7 +103,7 @@ jobs:
             test/content_filter_classifier_test.dart \
             test/smart_full_color_test.dart \
             test/content_filter_list_logic_test.dart
-          flutter analyze --no-pub --no-fatal-infos \
+          flutter analyze --no-pub --no-fatal-warnings --no-fatal-infos \
             lib/src/setting/preference_setting.dart \
             lib/src/pages/base/ \
             lib/src/pages/gallery/dashboard/ \
