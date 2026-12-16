@@ -12,8 +12,57 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    env:
+      FLUTTER_VERSION: 3.44.8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'master'
+          cache: true
+
+      - name: Print Flutter version
+        run: flutter --version
+
+      - name: Cache Pub packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: ${{ runner.os }}-pub-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-
+
+      - name: Flutter Pub Get
+        run: flutter pub get
+
+      - name: Flutter Analyze (new & modified content filter files)
+        run: |
+          flutter analyze --no-pub \
+            lib/src/service/content_filter/ \
+            lib/src/widget/content_filter_widgets.dart \
+            test/content_filter_classifier_test.dart \
+            test/smart_full_color_test.dart \
+            test/content_filter_list_logic_test.dart
+          flutter analyze --no-pub --no-fatal-infos \
+            lib/src/setting/preference_setting.dart \
+            lib/src/pages/base/ \
+            lib/src/pages/gallery/dashboard/ \
+            lib/src/pages/favorite/favorite_page_logic.dart \
+            lib/src/pages/history/history_page_logic.dart \
+            lib/src/pages/search/mixin/ \
+            lib/src/pages/setting/preference/setting_preference_page.dart
+
+      - name: Flutter Test
+        run: flutter test
+
   build-ios-ipa:
-    runs-on: macos-26
+    runs-on: macos-15
     env:
       FLUTTER_VERSION: 3.44.8
     steps:
