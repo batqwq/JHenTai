@@ -18,7 +18,6 @@ import 'package:jhentai/src/pages/base/old_base_page_logic.dart';
 import 'package:jhentai/src/pages/base/old_base_page_state.dart';
 import 'package:jhentai/src/pages/favorite/favorite_page_logic.dart';
 import 'package:jhentai/src/pages/history/history_page_logic.dart';
-import 'package:jhentai/src/service/content_filter/content_filter_models.dart';
 import 'package:jhentai/src/service/content_filter/full_color_analyzer.dart';
 import 'package:jhentai/src/service/content_filter/smart_full_color_service.dart';
 import 'package:jhentai/src/service/log.dart';
