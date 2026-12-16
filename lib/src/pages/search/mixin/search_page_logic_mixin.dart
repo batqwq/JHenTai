@@ -71,6 +71,7 @@ mixin SearchPageLogicMixin on BasePageLogic {
     state.searchFieldFocusNode.dispose();
     suggestDebouncing.close();
     recordDebouncing.close();
+    super.onClose();
   }
 
   @override
@@ -117,7 +118,7 @@ mixin SearchPageLogicMixin on BasePageLogic {
       toggleBodyType();
     }
 
-    state.galleries.clear();
+    resetContentFilterState();
     state.prevGid = null;
     state.nextGid = null;
     state.totalCount = null;

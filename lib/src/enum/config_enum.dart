@@ -57,6 +57,7 @@ enum ConfigEnum {
   /// cache
   isSpreadPage('isSpreadPage'),
   galleryImageHash('galleryImageHash'),
+  smartFullColorCache('smartFullColorCache'),
   ;
 
   final String key;

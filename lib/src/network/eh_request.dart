@@ -735,6 +735,24 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     return parser(response.headers, response.data);
   }
 
+  Future<Uint8List> requestImageBytes({
+    required String url,
+    CancelToken? cancelToken,
+  }) async {
+    Response<List<int>> response = await _dio.get<List<int>>(
+      url,
+      cancelToken: cancelToken,
+      options: Options(
+        responseType: ResponseType.bytes,
+      ),
+    );
+    List<int>? data = response.data;
+    if (data == null || data.isEmpty) {
+      throw Exception('Empty image response for $url');
+    }
+    return data is Uint8List ? data : Uint8List.fromList(data);
+  }
+
   Future<T> voteTag<T>(int gid, String token, int apiuid, String apikey, String tag, bool isVotingUp, {HtmlParser<T>? parser}) async {
     Response response = await _postWithErrorHandler(
       EHConsts.EApi,

@@ -56,6 +56,9 @@ class SettingPreferencePage extends StatelessWidget {
               _buildShowEncounterMonster(),
               _buildUseBuiltInBlockedUsers(),
               _buildConfirmDestructiveActions(),
+              _buildEnableGayMode(),
+              if (preferenceSetting.enableGayMode.isTrue) _buildGayModeLevel(),
+              _buildEnableSmartFullColorMode(),
               _buildBlockRules(),
             ],
           ).withListTileTheme(context),
@@ -497,6 +500,55 @@ class SettingPreferencePage extends StatelessWidget {
       subtitle: Text('confirmDestructiveActionsHint'.tr),
       value: preferenceSetting.confirmDestructiveActions.value,
       onChanged: preferenceSetting.saveConfirmDestructiveActions,
+    );
+  }
+
+  Widget _buildEnableGayMode() {
+    return SwitchListTile(
+      title: Text('enableGayMode'.tr),
+      subtitle: Text('enableGayModeHint'.tr),
+      value: preferenceSetting.enableGayMode.value,
+      onChanged: preferenceSetting.saveEnableGayMode,
+    );
+  }
+
+  Widget _buildGayModeLevel() {
+    return ListTile(
+      title: Text('gayModeLevel'.tr),
+      subtitle: Text(
+        preferenceSetting.gayModeLevel.value == GayModeLevel.strict
+            ? 'gayModeLevelStrictHint'.tr
+            : 'gayModeLevelStandardHint'.tr,
+      ),
+      trailing: DropdownButton<GayModeLevel>(
+        value: preferenceSetting.gayModeLevel.value,
+        elevation: 4,
+        alignment: AlignmentDirectional.centerEnd,
+        onChanged: (GayModeLevel? newValue) {
+          if (newValue != null) {
+            preferenceSetting.saveGayModeLevel(newValue);
+          }
+        },
+        items: [
+          DropdownMenuItem(
+            value: GayModeLevel.standard,
+            child: Text('gayModeLevelStandard'.tr),
+          ),
+          DropdownMenuItem(
+            value: GayModeLevel.strict,
+            child: Text('gayModeLevelStrict'.tr),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEnableSmartFullColorMode() {
+    return SwitchListTile(
+      title: Text('enableSmartFullColorMode'.tr),
+      subtitle: Text('enableSmartFullColorModeHint'.tr),
+      value: preferenceSetting.enableSmartFullColorMode.value,
+      onChanged: preferenceSetting.saveEnableSmartFullColorMode,
     );
   }
 }

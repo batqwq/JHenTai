@@ -17,6 +17,7 @@ import '../../../routes/routes.dart';
 import '../../../service/search_history_service.dart';
 import '../../../service/tag_translation_service.dart';
 import '../../../utils/route_util.dart';
+import '../../../widget/content_filter_widgets.dart';
 import '../../../widget/eh_search_config_dialog.dart';
 import '../../../widget/eh_tag.dart';
 import '../../../widget/eh_wheel_speed_controller.dart';
@@ -57,6 +58,11 @@ mixin SearchPageMixin<L extends SearchPageLogicMixin, S extends SearchPageStateM
       IconButton(
         icon: const Icon(Icons.filter_alt_outlined),
         onPressed: () => logic.handleTapFilterButton(EHSearchConfigDialogType.filter),
+        visualDensity: visualDensity,
+        constraints: buttonConstraints,
+        padding: buttonPadding,
+      ),
+      ContentFilterQuickButton(
         visualDensity: visualDensity,
         constraints: buttonConstraints,
         padding: buttonPadding,

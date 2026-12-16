@@ -23,6 +23,7 @@ dependencies:
   get_storage: 2.0.3
   extended_nested_scroll_view: 6.1.1
   html: 0.15.1
+  image: 4.3.0
   logger: 2.2.0
   flutter_rating_bar: 4.0.1
   waterfall_flow: 3.0.2

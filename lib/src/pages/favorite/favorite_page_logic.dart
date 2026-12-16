@@ -30,6 +30,9 @@ class FavoritePageLogic extends BasePageLogic {
   bool get autoLoadNeedLogin => true;
 
   @override
+  bool get enableContentFilter => false;
+
+  @override
   final FavoritePageState state = FavoritePageState();
 
   Future<void> handleChangeSortOrder() async {
@@ -48,7 +51,7 @@ class FavoritePageLogic extends BasePageLogic {
 
     state.loadingState = LoadingState.loading;
 
-    state.galleries.clear();
+    resetContentFilterState();
     state.prevGid = null;
     state.nextGid = null;
     state.seek = DateTime.now();

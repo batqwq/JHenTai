@@ -21,6 +21,9 @@ class HistoryPageLogic extends OldBasePageLogic {
   bool get useSearchConfig => false;
 
   @override
+  bool get enableContentFilter => false;
+
+  @override
   Future<List<dynamic>> getGalleriesAndPageInfoByPage(int pageIndex) async {
     log.info('Get history by page index $pageIndex');
 
@@ -67,6 +70,7 @@ class HistoryPageLogic extends OldBasePageLogic {
 
   Future<void> delete(int gid) async {
     await historyService.delete(gid);
+    state.rawGalleries.removeWhere((g) => g.gid == gid);
     state.galleries.removeWhere((g) => g.gid == gid);
     updateSafely([bodyId]);
   }

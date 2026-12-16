@@ -6,9 +6,12 @@ import 'package:jhentai/src/enum/config_enum.dart';
 import 'package:jhentai/src/model/tab_bar_icon.dart';
 import 'package:jhentai/src/pages/download/download_base_page.dart';
 
+import '../service/content_filter/content_filter_models.dart';
 import '../service/jh_service.dart';
 import '../utils/locale_util.dart';
 import '../service/log.dart';
+
+export '../service/content_filter/content_filter_models.dart' show GayModeLevel;
 
 PreferenceSetting preferenceSetting = PreferenceSetting();
 
@@ -40,6 +43,9 @@ class PreferenceSetting with JHLifeCircleBeanWithConfigStorage implements JHLife
   RxBool useBuiltInBlockedUsers = true.obs;
   Rx<DownloadPageGalleryType> defaultDownloadTab = DownloadPageGalleryType.download.obs;
   RxBool confirmDestructiveActions = false.obs;
+  RxBool enableGayMode = false.obs;
+  Rx<GayModeLevel> gayModeLevel = GayModeLevel.standard.obs;
+  RxBool enableSmartFullColorMode = false.obs;
 
   @override
   ConfigEnum get configEnum => ConfigEnum.preferenceSetting;
@@ -77,6 +83,19 @@ class PreferenceSetting with JHLifeCircleBeanWithConfigStorage implements JHLife
     useBuiltInBlockedUsers.value = map['useBuiltInBlockedUsers'] ?? useBuiltInBlockedUsers.value;
     defaultDownloadTab.value = DownloadPageGalleryType.values[map['defaultDownloadTab'] ?? DownloadPageGalleryType.download.index];
     confirmDestructiveActions.value = map['confirmDestructiveActions'] ?? confirmDestructiveActions.value;
+    enableGayMode.value = map['enableGayMode'] is bool ? map['enableGayMode'] as bool : false;
+    final dynamic rawGayModeLevel = map['gayModeLevel'];
+    if (rawGayModeLevel is int && rawGayModeLevel >= 0 && rawGayModeLevel < GayModeLevel.values.length) {
+      gayModeLevel.value = GayModeLevel.values[rawGayModeLevel];
+    } else if (rawGayModeLevel is String) {
+      gayModeLevel.value = GayModeLevel.values.firstWhere(
+        (e) => e.name == rawGayModeLevel,
+        orElse: () => GayModeLevel.standard,
+      );
+    } else {
+      gayModeLevel.value = GayModeLevel.standard;
+    }
+    enableSmartFullColorMode.value = map['enableSmartFullColorMode'] is bool ? map['enableSmartFullColorMode'] as bool : false;
   }
 
   @override
@@ -109,6 +128,9 @@ class PreferenceSetting with JHLifeCircleBeanWithConfigStorage implements JHLife
       'useBuiltInBlockedUsers': useBuiltInBlockedUsers.value,
       'defaultDownloadTab': defaultDownloadTab.value.index,
       'confirmDestructiveActions': confirmDestructiveActions.value,
+      'enableGayMode': enableGayMode.value,
+      'gayModeLevel': gayModeLevel.value.index,
+      'enableSmartFullColorMode': enableSmartFullColorMode.value,
     });
   }
 
@@ -278,6 +300,24 @@ class PreferenceSetting with JHLifeCircleBeanWithConfigStorage implements JHLife
   Future<void> saveConfirmDestructiveActions(bool confirmDestructiveActions) async {
     log.debug('saveConfirmDestructiveActions:$confirmDestructiveActions');
     this.confirmDestructiveActions.value = confirmDestructiveActions;
+    await saveBeanConfig();
+  }
+
+  Future<void> saveEnableGayMode(bool enableGayMode) async {
+    log.debug('saveEnableGayMode:$enableGayMode');
+    this.enableGayMode.value = enableGayMode;
+    await saveBeanConfig();
+  }
+
+  Future<void> saveGayModeLevel(GayModeLevel gayModeLevel) async {
+    log.debug('saveGayModeLevel:$gayModeLevel');
+    this.gayModeLevel.value = gayModeLevel;
+    await saveBeanConfig();
+  }
+
+  Future<void> saveEnableSmartFullColorMode(bool enableSmartFullColorMode) async {
+    log.debug('saveEnableSmartFullColorMode:$enableSmartFullColorMode');
+    this.enableSmartFullColorMode.value = enableSmartFullColorMode;
     await saveBeanConfig();
   }
 }

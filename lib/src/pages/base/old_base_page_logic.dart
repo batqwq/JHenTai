@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:jhentai/src/extension/dio_exception_extension.dart';
 import 'package:jhentai/src/extension/get_logic_extension.dart';
 import 'package:jhentai/src/pages/base/base_page_logic.dart';
+import 'package:jhentai/src/service/content_filter/content_filter_models.dart';
 import '../../mixin/scroll_to_top_state_mixin.dart';
 import '../../model/gallery.dart';
 import '../../service/log.dart';
@@ -22,6 +23,23 @@ abstract class OldBasePageLogic extends BasePageLogic {
 
   @override
   Scroll2TopStateMixin get scroll2TopState => state;
+
+  @override
+  bool get canLoadMorePages => state.nextPageIndexToLoad != null;
+
+  @override
+  void recomputeLoadingStateAfterFilterChange() {
+    if (state.loadingState == LoadingState.loading) {
+      return;
+    }
+    if (state.pageCount == 0 || (state.rawGalleries.isEmpty && state.nextPageIndexToLoad == null)) {
+      state.loadingState = LoadingState.noData;
+    } else if (state.nextPageIndexToLoad == null) {
+      state.loadingState = LoadingState.noMore;
+    } else {
+      state.loadingState = LoadingState.idle;
+    }
+  }
 
   /// pull-down
   @override
@@ -42,7 +60,7 @@ abstract class OldBasePageLogic extends BasePageLogic {
 
     state.loadingState = LoadingState.loading;
 
-    state.galleries.clear();
+    resetContentFilterState();
     state.prevPageIndexToLoad = null;
     state.nextPageIndexToLoad = 0;
     state.pageCount = -1;
@@ -65,6 +83,8 @@ abstract class OldBasePageLogic extends BasePageLogic {
     state.refreshState = LoadingState.loading;
     updateSafely([refreshStateId]);
 
+    final int requestGeneration = bumpContentFilterGeneration();
+
     List<dynamic> galleriesAndPageInfo;
     try {
       galleriesAndPageInfo = await getGalleriesAndPageInfoByPage(0);
@@ -74,24 +94,100 @@ abstract class OldBasePageLogic extends BasePageLogic {
       state.refreshState = LoadingState.error;
       updateSafely([refreshStateId]);
       return;
+    } catch (e) {
+      log.error('refreshGalleryFailed'.tr, e.toString());
+      snack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
+      state.refreshState = LoadingState.error;
+      updateSafely([refreshStateId]);
+      return;
+    }
+
+    if (isClosed || requestGeneration != contentFilterGeneration) {
+      state.refreshState = LoadingState.idle;
+      return;
     }
 
     List<Gallery> galleries = await super.postHandleNewGalleries(galleriesAndPageInfo[0], cleanDuplicate: false);
+    if (isClosed || requestGeneration != contentFilterGeneration) {
+      state.refreshState = LoadingState.idle;
+      return;
+    }
 
-    state.galleries = galleries;
+    state.rawGalleries = List<Gallery>.from(galleries);
     state.pageCount = galleriesAndPageInfo[1];
     state.prevPageIndexToLoad = galleriesAndPageInfo[2];
     state.nextPageIndexToLoad = galleriesAndPageInfo[3];
     state.galleryCollectionKey = Key(newUUID());
+    state.contentFilterPausedOnEmptyPages = false;
+
+    ContentFilterPartition partition = recomputeContentFilterFromRaw(preloadVisibleCovers: true);
+    if (isContentFilterActive) {
+      scheduleFullColorProbes(partition.galleriesNeedingFullColorProbe, generation: requestGeneration);
+    }
+
+    bool hitExtraPageError = false;
+    int extraPagesFetched = 0;
+    int? prevPageIndex = 0;
+    while (isContentFilterActive &&
+        state.galleries.isEmpty &&
+        state.nextPageIndexToLoad != null &&
+        state.nextPageIndexToLoad != prevPageIndex &&
+        extraPagesFetched < BasePageLogic.maxContentFilterAutoFetchExtraPages) {
+      final int targetPageIndex = state.nextPageIndexToLoad!;
+      prevPageIndex = targetPageIndex;
+      extraPagesFetched++;
+
+      List<dynamic> nextPageInfo;
+      try {
+        nextPageInfo = await getGalleriesAndPageInfoByPage(targetPageIndex);
+      } on DioException catch (e) {
+        log.error('refreshGalleryFailed'.tr, e.errorMsg);
+        snack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
+        hitExtraPageError = true;
+        break;
+      } catch (e) {
+        log.error('refreshGalleryFailed'.tr, e.toString());
+        snack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
+        hitExtraPageError = true;
+        break;
+      }
+
+      if (isClosed || requestGeneration != contentFilterGeneration) {
+        state.refreshState = LoadingState.idle;
+        return;
+      }
+
+      final List<Gallery> extraGalleries = await super.postHandleNewGalleries(nextPageInfo[0]);
+      if (isClosed || requestGeneration != contentFilterGeneration) {
+        state.refreshState = LoadingState.idle;
+        return;
+      }
+
+      final int prevVisibleCount = state.galleries.length;
+      state.rawGalleries.addAll(extraGalleries);
+      state.pageCount = nextPageInfo[1];
+      state.nextPageIndexToLoad = nextPageInfo[3];
+
+      partition = recomputeContentFilterFromRaw();
+      if (state.galleries.length > prevVisibleCount) {
+        preloadCoversIfNeeded(state.galleries.sublist(prevVisibleCount));
+      }
+      scheduleFullColorProbes(partition.galleriesNeedingFullColorProbe, generation: requestGeneration);
+    }
 
     state.refreshState = LoadingState.idle;
-    if (state.pageCount == 0) {
+    if (hitExtraPageError) {
+      state.loadingState = LoadingState.error;
+    } else if (state.pageCount == 0) {
       state.loadingState = LoadingState.noData;
       state.nextPageIndexToLoad = 0;
     } else if (state.nextPageIndexToLoad == null) {
       state.loadingState = LoadingState.noMore;
     } else {
       state.loadingState = LoadingState.idle;
+      if (isContentFilterActive && state.galleries.isEmpty) {
+        state.contentFilterPausedOnEmptyPages = true;
+      }
     }
 
     if (updateId != null) {
@@ -111,6 +207,7 @@ abstract class OldBasePageLogic extends BasePageLogic {
 
     LoadingState prevState = state.loadingState;
     state.loadingState = LoadingState.loading;
+    final int requestGeneration = contentFilterGeneration;
 
     List<dynamic> galleriesAndPageInfo;
     try {
@@ -121,13 +218,36 @@ abstract class OldBasePageLogic extends BasePageLogic {
       state.loadingState = prevState;
       updateSafely([loadingStateId]);
       return;
+    } catch (e) {
+      log.error('getGalleriesFailed'.tr, e.toString());
+      snack('getGalleriesFailed'.tr, e.toString(), isShort: true);
+      state.loadingState = prevState;
+      updateSafely([loadingStateId]);
+      return;
+    }
+
+    if (isClosed || requestGeneration != contentFilterGeneration) {
+      state.loadingState = prevState;
+      return;
     }
 
     List<Gallery> galleries = await super.postHandleNewGalleries(galleriesAndPageInfo[0]);
+    if (isClosed || requestGeneration != contentFilterGeneration) {
+      state.loadingState = prevState;
+      return;
+    }
 
-    state.galleries.insertAll(0, galleries);
+    final Set<String> prevVisibleUrls = state.galleries.map((g) => g.galleryUrl.url).toSet();
+    state.rawGalleries.insertAll(0, galleries);
     state.pageCount = galleriesAndPageInfo[1];
     state.prevPageIndexToLoad = galleriesAndPageInfo[2];
+
+    final ContentFilterPartition partition = recomputeContentFilterFromRaw();
+    final List<Gallery> newlyVisible = state.galleries.where((g) => !prevVisibleUrls.contains(g.galleryUrl.url)).toList();
+    preloadCoversIfNeeded(newlyVisible);
+    if (isContentFilterActive) {
+      scheduleFullColorProbes(partition.galleriesNeedingFullColorProbe, generation: requestGeneration);
+    }
 
     state.loadingState = prevState;
     updateSafely();
@@ -139,9 +259,14 @@ abstract class OldBasePageLogic extends BasePageLogic {
     if (checkLoadingState && state.loadingState == LoadingState.loading) {
       return;
     }
+    if (state.nextPageIndexToLoad == null) {
+      return;
+    }
 
+    final int requestGeneration = contentFilterGeneration;
     LoadingState prevState = state.loadingState;
     state.loadingState = LoadingState.loading;
+    state.contentFilterPausedOnEmptyPages = false;
 
     if (state.galleries.isEmpty) {
       /// for [CenterStatusIndicator]
@@ -151,30 +276,101 @@ abstract class OldBasePageLogic extends BasePageLogic {
       updateSafely([loadingStateId]);
     }
 
-    List<dynamic> galleriesAndPageInfo;
-    try {
-      galleriesAndPageInfo = await getGalleriesAndPageInfoByPage(state.nextPageIndexToLoad!);
-    } on DioException catch (e) {
-      log.error('getGalleriesFailed'.tr, e.errorMsg);
-      snack('getGalleriesFailed'.tr, e.errorMsg ?? '', isShort: true);
-      state.loadingState = LoadingState.error;
-      updateSafely([loadingStateId]);
-      return;
+    int extraPagesFetched = 0;
+    int totalAddedVisible = 0;
+    bool hitExtraPageError = false;
+
+    while (true) {
+      final int? currentPageIndex = state.nextPageIndexToLoad;
+      if (currentPageIndex == null) {
+        break;
+      }
+
+      List<dynamic> galleriesAndPageInfo;
+      try {
+        galleriesAndPageInfo = await getGalleriesAndPageInfoByPage(currentPageIndex);
+      } on DioException catch (e) {
+        log.error('getGalleriesFailed'.tr, e.errorMsg);
+        snack('getGalleriesFailed'.tr, e.errorMsg ?? '', isShort: true);
+        if (extraPagesFetched == 0) {
+          state.loadingState = LoadingState.error;
+          updateSafely([loadingStateId]);
+          return;
+        }
+        hitExtraPageError = true;
+        break;
+      } catch (e) {
+        log.error('getGalleriesFailed'.tr, e.toString());
+        snack('getGalleriesFailed'.tr, e.toString(), isShort: true);
+        if (extraPagesFetched == 0) {
+          state.loadingState = LoadingState.error;
+          updateSafely([loadingStateId]);
+          return;
+        }
+        hitExtraPageError = true;
+        break;
+      }
+
+      if (isClosed || requestGeneration != contentFilterGeneration) {
+        if (!isClosed) {
+          state.loadingState = LoadingState.idle;
+          recomputeLoadingStateAfterFilterChange();
+          updateSafely([loadingStateId]);
+        }
+        return;
+      }
+
+      List<Gallery> galleries = await super.postHandleNewGalleries(galleriesAndPageInfo[0]);
+      if (isClosed || requestGeneration != contentFilterGeneration) {
+        if (!isClosed) {
+          state.loadingState = LoadingState.idle;
+          recomputeLoadingStateAfterFilterChange();
+          updateSafely([loadingStateId]);
+        }
+        return;
+      }
+
+      final int prevVisibleCount = state.galleries.length;
+      state.rawGalleries.addAll(galleries);
+      state.pageCount = galleriesAndPageInfo[1];
+      final int? fetchedNextPageIndex = galleriesAndPageInfo[3];
+      state.nextPageIndexToLoad = fetchedNextPageIndex;
+
+      final ContentFilterPartition partition = recomputeContentFilterFromRaw();
+      final int addedVisible = max(0, state.galleries.length - prevVisibleCount);
+      totalAddedVisible += addedVisible;
+      if (addedVisible > 0) {
+        preloadCoversIfNeeded(state.galleries.sublist(prevVisibleCount));
+      }
+      if (isContentFilterActive) {
+        scheduleFullColorProbes(partition.galleriesNeedingFullColorProbe, generation: requestGeneration);
+      }
+
+      final bool shouldAutoFetchNextPage = isContentFilterActive &&
+          totalAddedVisible == 0 &&
+          fetchedNextPageIndex != null &&
+          fetchedNextPageIndex != currentPageIndex &&
+          extraPagesFetched < BasePageLogic.maxContentFilterAutoFetchExtraPages;
+
+      if (!shouldAutoFetchNextPage) {
+        break;
+      }
+
+      extraPagesFetched++;
     }
 
-    List<Gallery> galleries = await super.postHandleNewGalleries(galleriesAndPageInfo[0]);
-
-    state.galleries.addAll(galleries);
-    state.pageCount = galleriesAndPageInfo[1];
-    state.nextPageIndexToLoad = galleriesAndPageInfo[3];
-
-    if (state.pageCount == 0) {
+    if (hitExtraPageError) {
+      state.loadingState = LoadingState.error;
+    } else if (state.pageCount == 0) {
       state.loadingState = LoadingState.noData;
       state.nextPageIndexToLoad = 0;
     } else if (state.nextPageIndexToLoad == null) {
       state.loadingState = LoadingState.noMore;
     } else {
       state.loadingState = LoadingState.idle;
+      if (isContentFilterActive && totalAddedVisible == 0 && state.galleries.isEmpty) {
+        state.contentFilterPausedOnEmptyPages = true;
+      }
     }
 
     updateSafely();
@@ -185,10 +381,13 @@ abstract class OldBasePageLogic extends BasePageLogic {
       return;
     }
 
-    state.galleries.clear();
+    resetContentFilterState();
+    final int requestGeneration = contentFilterGeneration;
     state.loadingState = LoadingState.loading;
     updateSafely();
-    state.scrollController.jumpTo(0);
+    if (state.scrollController.hasClients) {
+      state.scrollController.jumpTo(0);
+    }
 
     pageIndex = max(pageIndex, 0);
     pageIndex = min(pageIndex, state.pageCount - 1);
@@ -204,22 +403,108 @@ abstract class OldBasePageLogic extends BasePageLogic {
       state.loadingState = LoadingState.error;
       updateSafely([loadingStateId]);
       return;
+    } catch (e) {
+      log.error('refreshGalleryFailed'.tr, e.toString());
+      snack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
+      state.loadingState = LoadingState.error;
+      updateSafely([loadingStateId]);
+      return;
+    }
+
+    if (isClosed || requestGeneration != contentFilterGeneration) {
+      if (!isClosed) {
+        state.loadingState = LoadingState.idle;
+        recomputeLoadingStateAfterFilterChange();
+        updateSafely([loadingStateId]);
+      }
+      return;
     }
 
     List<Gallery> galleries = await postHandleNewGalleries(galleriesAndPageInfo[0]);
+    if (isClosed || requestGeneration != contentFilterGeneration) {
+      if (!isClosed) {
+        state.loadingState = LoadingState.idle;
+        recomputeLoadingStateAfterFilterChange();
+        updateSafely([loadingStateId]);
+      }
+      return;
+    }
 
-    state.galleries.addAll(galleries);
+    state.rawGalleries = List<Gallery>.from(galleries);
     state.pageCount = galleriesAndPageInfo[1];
     state.prevPageIndexToLoad = galleriesAndPageInfo[2];
     state.nextPageIndexToLoad = galleriesAndPageInfo[3];
 
-    if (state.pageCount == 0) {
+    ContentFilterPartition partition = recomputeContentFilterFromRaw(preloadVisibleCovers: true);
+    if (isContentFilterActive) {
+      scheduleFullColorProbes(partition.galleriesNeedingFullColorProbe, generation: requestGeneration);
+    }
+
+    bool hitExtraPageError = false;
+    int extraPagesFetched = 0;
+    int? prevPageIndex = pageIndex;
+    while (isContentFilterActive &&
+        state.galleries.isEmpty &&
+        state.nextPageIndexToLoad != null &&
+        state.nextPageIndexToLoad != prevPageIndex &&
+        extraPagesFetched < BasePageLogic.maxContentFilterAutoFetchExtraPages) {
+      final int targetPageIndex = state.nextPageIndexToLoad!;
+      prevPageIndex = targetPageIndex;
+      extraPagesFetched++;
+
+      List<dynamic> nextPageInfo;
+      try {
+        nextPageInfo = await getGalleriesAndPageInfoByPage(targetPageIndex);
+      } catch (e) {
+        log.error('refreshGalleryFailed'.tr, e.toString());
+        snack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
+        hitExtraPageError = true;
+        break;
+      }
+
+      if (isClosed || requestGeneration != contentFilterGeneration) {
+        if (!isClosed) {
+          state.loadingState = LoadingState.idle;
+          recomputeLoadingStateAfterFilterChange();
+          updateSafely([loadingStateId]);
+        }
+        return;
+      }
+
+      final List<Gallery> extraGalleries = await postHandleNewGalleries(nextPageInfo[0]);
+      if (isClosed || requestGeneration != contentFilterGeneration) {
+        if (!isClosed) {
+          state.loadingState = LoadingState.idle;
+          recomputeLoadingStateAfterFilterChange();
+          updateSafely([loadingStateId]);
+        }
+        return;
+      }
+
+      final int prevVisibleCount = state.galleries.length;
+      state.rawGalleries.addAll(extraGalleries);
+      state.pageCount = nextPageInfo[1];
+      state.nextPageIndexToLoad = nextPageInfo[3];
+
+      partition = recomputeContentFilterFromRaw();
+      if (state.galleries.length > prevVisibleCount) {
+        preloadCoversIfNeeded(state.galleries.sublist(prevVisibleCount));
+      }
+      scheduleFullColorProbes(partition.galleriesNeedingFullColorProbe, generation: requestGeneration);
+    }
+
+    if (hitExtraPageError) {
+      state.loadingState = LoadingState.error;
+    } else if (state.pageCount == 0) {
       state.loadingState = LoadingState.noData;
       state.nextPageIndexToLoad = 0;
     } else if (state.nextPageIndexToLoad == null) {
       state.loadingState = LoadingState.noMore;
     } else {
       state.loadingState = LoadingState.idle;
+      if (isContentFilterActive && state.galleries.isEmpty) {
+        state.contentFilterPausedOnEmptyPages = true;
+      }
     }
 
     updateSafely();

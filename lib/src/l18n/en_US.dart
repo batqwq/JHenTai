@@ -950,6 +950,29 @@ Example 2: Block comments with a score not exceeding 10————Comment Score
       'permissionPermanentlyDeniedHint': 'Saving to album requires permission. Please go to system settings and grant full access to this app',
       'goToSetting': 'Go to settings',
       'other': 'Other',
+
+      /// content filter (Gay Mode & Smart Full-Color Mode)
+      'contentFilter': 'Content Filter',
+      'enableGayMode': 'Gay Mode',
+      'enableGayModeHint': 'Show male-only / BL galleries and fold untagged or uncertain ones',
+      'gayModeLevel': 'Gay Mode Strictness',
+      'gayModeLevelStandard': 'Standard',
+      'gayModeLevelStandardHint': 'Accept yaoi, bara, and males only; fold untagged items',
+      'gayModeLevelStrict': 'Strict',
+      'gayModeLevelStrictHint': 'Accept only males only; fold untagged or other items',
+      'enableSmartFullColorMode': 'Smart Full-Color Mode',
+      'enableSmartFullColorModeHint': 'Detect full-color galleries via tag or inner page sampling (skips cover)',
+      'contentFilterActiveLabel': 'Filter active',
+      'contentFilterHiddenCount': 'Hidden',
+      'contentFilterPendingCount': 'Analyzing',
+      'contentFilterUnknownSection': 'Unknown / Pending',
+      'contentFilterNoMatchHint': 'No galleries on loaded pages matched the active filter.',
+      'contentFilterContinueLoading': 'Continue loading',
+      'contentFilterViewUnknown': 'View unknown',
+      'contentFilterHideUnknown': 'Hide unknown',
+      'contentFilterDisableFilter': 'Disable filter',
+      'contentFilterRetry': 'Retry',
+      'contentFilterExemptHint': 'Favorites, History, and Local Downloads are exempt by default.',
     };
   }
 }

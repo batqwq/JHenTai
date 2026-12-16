@@ -18,6 +18,17 @@ abstract class BasePageState with Scroll2TopStateMixin {
 
   List<Gallery> galleries = List.empty(growable: true);
 
+  /// Retained raw galleries (after dedup & local blocking rules, before content filters).
+  List<Gallery> rawGalleries = List.empty(growable: true);
+
+  /// Folded unknown / pending galleries when content filters are active.
+  List<Gallery> unknownGalleries = List.empty(growable: true);
+
+  bool showUnknownGalleries = false;
+  int contentFilteredHiddenCount = 0;
+  int contentFilterPendingCount = 0;
+  bool contentFilterPausedOnEmptyPages = false;
+
   /// The first gallery's id in current page
   String? prevGid;
 

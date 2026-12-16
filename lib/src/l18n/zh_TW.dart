@@ -956,6 +956,29 @@ favnote：配對收藏備註
       'permissionPermanentlyDeniedHint': '保存到相簿需要相應權限。請在系統設定中為應用開啟完全訪問權限',
       'goToSetting': '去設定',
       'other': '其它',
+
+      /// content filter (Gay Mode & Smart Full-Color Mode)
+      'contentFilter': '內容篩選',
+      'enableGayMode': 'Gay 模式',
+      'enableGayModeHint': '僅顯示男同/BL 畫廊，隱藏明確男女混合項，折疊未標或不確定項',
+      'gayModeLevel': 'Gay 模式嚴格度',
+      'gayModeLevelStandard': '標準',
+      'gayModeLevelStandardHint': '接受 yaoi、bara、males only；未標項折疊到待確認區',
+      'gayModeLevelStrict': '嚴格',
+      'gayModeLevelStrictHint': '僅接受 males only；其餘非衝突項折疊到待確認區',
+      'enableSmartFullColorMode': '智慧全彩模式',
+      'enableSmartFullColorModeHint': '結合全彩標籤與內頁抽樣識別真全彩（跳過封面與扉頁）',
+      'contentFilterActiveLabel': '篩選中',
+      'contentFilterHiddenCount': '已隱藏',
+      'contentFilterPendingCount': '分析中',
+      'contentFilterUnknownSection': '未知 / 待確認',
+      'contentFilterNoMatchHint': '已載入頁面中暫無符合目前篩選條件的畫廊。',
+      'contentFilterContinueLoading': '繼續載入',
+      'contentFilterViewUnknown': '查看未知項',
+      'contentFilterHideUnknown': '收起未知項',
+      'contentFilterDisableFilter': '關閉篩選',
+      'contentFilterRetry': '重試',
+      'contentFilterExemptHint': '收藏、歷史記錄與本地下載預設不啟用內容篩選。',
     };
   }
 }

@@ -1,0 +1,101 @@
+name: Fork iOS Unsigned IPA Build
+
+on:
+  push:
+    branches:
+      - 'feat/**'
+      - 'master'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-26
+    env:
+      FLUTTER_VERSION: 3.44.8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Print macOS and Xcode versions
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'master'
+          cache: true
+
+      - name: Print Flutter version
+        run: flutter --version
+
+      - name: Cache Pub packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: ${{ runner.os }}-pub-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-
+
+      - name: Flutter Pub Get
+        run: flutter pub get
+
+      - name: Flutter Analyze (new & modified content filter files)
+        run: |
+          flutter analyze \
+            lib/src/service/content_filter/ \
+            lib/src/widget/content_filter_widgets.dart \
+            test/content_filter_classifier_test.dart \
+            test/smart_full_color_test.dart \
+            test/content_filter_list_logic_test.dart
+          flutter analyze --no-fatal-infos \
+            lib/src/setting/preference_setting.dart \
+            lib/src/pages/base/ \
+            lib/src/pages/gallery/dashboard/ \
+            lib/src/pages/favorite/favorite_page_logic.dart \
+            lib/src/pages/history/history_page_logic.dart \
+            lib/src/pages/search/mixin/ \
+            lib/src/pages/setting/preference/setting_preference_page.dart
+
+      - name: Flutter Test
+        run: flutter test
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: ios/Pods
+          key: ${{ runner.os }}-ios-pods-${{ hashFiles('ios/Podfile.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ios-pods-
+
+      - name: Flutter Precache iOS
+        run: flutter precache --ios
+
+      - name: Install CocoaPods
+        run: |
+          cd ios
+          pod install
+
+      - name: Build iOS Release (no codesign)
+        run: flutter build ios --release --no-codesign --no-pub -t lib/src/main.dart
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          ditto build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+          (cd build/ipa && ditto -c -k --keepParent Payload JHenTai-Unsigned.ipa)
+          unzip -l build/ipa/JHenTai-Unsigned.ipa | grep -q 'Payload/Runner.app/Info.plist'
+          ls -lh build/ipa/JHenTai-Unsigned.ipa
+
+      - name: Upload JHenTai-Unsigned-IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JHenTai-Unsigned-IPA
+          path: build/ipa/JHenTai-Unsigned.ipa
+          if-no-files-found: error

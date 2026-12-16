@@ -7,6 +7,7 @@ import 'package:jhentai/src/pages/base/base_page.dart';
 import 'package:jhentai/src/pages/gallery/dashboard/dashboard_page_state.dart';
 import 'package:jhentai/src/routes/routes.dart';
 import 'package:jhentai/src/utils/route_util.dart';
+import 'package:jhentai/src/widget/content_filter_widgets.dart';
 import 'package:jhentai/src/widget/eh_wheel_speed_controller.dart';
 import 'package:jhentai/src/widget/eh_dashboard_card.dart';
 import 'package:jhentai/src/widget/loading_state_indicator.dart';
@@ -38,6 +39,7 @@ class DashboardPage extends BasePage {
   @override
   List<Widget> buildAppBarActions() {
     return [
+      const ContentFilterQuickButton(),
       IconButton(
         icon: const Icon(Icons.search),
         onPressed: () => toRoute(Routes.mobileV2Search),
@@ -53,28 +55,42 @@ class DashboardPage extends BasePage {
   Widget buildBody(BuildContext context) {
     return GetBuilder<DashboardPageLogic>(
       id: logic.bodyId,
-      builder: (_) => NotificationListener<UserScrollNotification>(
-        onNotification: logic.onUserScroll,
-        child: EHWheelSpeedController(
-          controller: state.scrollController,
-          child: CustomScrollView(
-            key: state.pageStorageKey,
+      builder: (_) {
+        final bool hasFilteredContentToShow = logic.isContentFilterActive &&
+            (state.rawGalleries.isNotEmpty ||
+                state.unknownGalleries.isNotEmpty ||
+                state.contentFilteredHiddenCount > 0 ||
+                state.contentFilterPausedOnEmptyPages);
+        return NotificationListener<UserScrollNotification>(
+          onNotification: logic.onUserScroll,
+          child: EHWheelSpeedController(
             controller: state.scrollController,
-            physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-            scrollBehavior: UIConfig.scrollBehaviourWithScrollBarWithMouse,
-            slivers: [
-              buildPullDownIndicator(),
-              _buildRanklistDesc(),
-              _buildRanklist(),
-              _buildPopularListDesc(),
-              _buildPopular(),
-              _buildGalleryDesc(context),
-              _buildGalleryBody(context),
-              super.buildLoadMoreIndicator(),
-            ],
+            child: CustomScrollView(
+              key: state.pageStorageKey,
+              controller: state.scrollController,
+              physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+              scrollBehavior: UIConfig.scrollBehaviourWithScrollBarWithMouse,
+              slivers: [
+                buildPullDownIndicator(),
+                if (logic.isContentFilterActive) buildContentFilterSummaryBar(context),
+                _buildRanklistDesc(),
+                _buildRanklist(),
+                _buildPopularListDesc(),
+                _buildPopular(),
+                _buildGalleryDesc(context),
+                if (state.galleries.isNotEmpty || !logic.isContentFilterActive)
+                  _buildGalleryBody(context)
+                else if (hasFilteredContentToShow)
+                  buildContentFilterEmptyActionCard(context),
+                if (logic.isContentFilterActive && state.unknownGalleries.isNotEmpty) buildContentFilterUnknownHeader(context),
+                if (logic.isContentFilterActive && state.unknownGalleries.isNotEmpty && state.showUnknownGalleries)
+                  buildUnknownGalleryCollection(context),
+                super.buildLoadMoreIndicator(),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

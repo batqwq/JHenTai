@@ -16,5 +16,7 @@ class DashboardPageState extends BasePageState {
   LoadingState popularLoadingState = LoadingState.idle;
 
   List<Gallery> ranklistGalleries = List.empty(growable: true);
+  List<Gallery> rawRanklistGalleries = List.empty(growable: true);
   List<Gallery> popularGalleries = List.empty(growable: true);
+  List<Gallery> rawPopularGalleries = List.empty(growable: true);
 }

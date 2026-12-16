@@ -8,8 +8,11 @@ import 'package:jhentai/src/pages/ranklist/ranklist_page_state.dart';
 import '../../../consts/eh_consts.dart';
 import '../../../exception/eh_site_exception.dart';
 import '../../../mixin/scroll_to_top_state_mixin.dart';
+import '../../../model/gallery.dart';
 import '../../../model/gallery_page.dart';
 import '../../../network/eh_request.dart';
+import '../../../service/content_filter/content_filter_models.dart';
+import '../../../service/content_filter/gay_mode_classifier.dart';
 import '../../../utils/eh_spider_parser.dart';
 import '../../../service/log.dart';
 import '../../../utils/snack_util.dart';
@@ -40,6 +43,64 @@ class DashboardPageLogic extends BasePageLogic {
     loadMore();
     loadRanklist();
     loadPopular();
+  }
+
+  @override
+  void onContentFilterSettingsChanged() {
+    super.onContentFilterSettingsChanged();
+    _recomputeRanklistSection(generation: contentFilterGeneration);
+    _recomputePopularSection(generation: contentFilterGeneration);
+    update([ranklistId, popularListId, galleryListId]);
+  }
+
+  void _recomputeRanklistSection({required int generation}) {
+    final ContentFilterPartition partition = GayModeClassifier.partitionGalleries(
+      rawGalleries: state.rawRanklistGalleries,
+      config: effectiveContentFilterConfig,
+      fullColorVerdictLookup: fullColorService.getCachedVerdict,
+    );
+    state.ranklistGalleries = partition.visible;
+    preloadCoversIfNeeded(partition.visible);
+    if (isContentFilterActive) {
+      scheduleFullColorProbes(
+        partition.galleriesNeedingFullColorProbe,
+        generation: generation,
+        onVerdictReady: () {
+          final ContentFilterPartition updated = GayModeClassifier.partitionGalleries(
+            rawGalleries: state.rawRanklistGalleries,
+            config: effectiveContentFilterConfig,
+            fullColorVerdictLookup: fullColorService.getCachedVerdict,
+          );
+          state.ranklistGalleries = updated.visible;
+          update([ranklistId]);
+        },
+      );
+    }
+  }
+
+  void _recomputePopularSection({required int generation}) {
+    final ContentFilterPartition partition = GayModeClassifier.partitionGalleries(
+      rawGalleries: state.rawPopularGalleries,
+      config: effectiveContentFilterConfig,
+      fullColorVerdictLookup: fullColorService.getCachedVerdict,
+    );
+    state.popularGalleries = partition.visible;
+    preloadCoversIfNeeded(partition.visible);
+    if (isContentFilterActive) {
+      scheduleFullColorProbes(
+        partition.galleriesNeedingFullColorProbe,
+        generation: generation,
+        onVerdictReady: () {
+          final ContentFilterPartition updated = GayModeClassifier.partitionGalleries(
+            rawGalleries: state.rawPopularGalleries,
+            config: effectiveContentFilterConfig,
+            fullColorVerdictLookup: fullColorService.getCachedVerdict,
+          );
+          state.popularGalleries = updated.visible;
+          update([popularListId]);
+        },
+      );
+    }
   }
 
   Future<void> loadRanklist() async {
@@ -76,7 +137,10 @@ class DashboardPageLogic extends BasePageLogic {
       return;
     }
 
-    state.ranklistGalleries = await super.postHandleNewGalleries(galleriesAndPageInfo[0], cleanDuplicate: false);
+    final int requestGeneration = contentFilterGeneration;
+    final List<Gallery> rawGalleries = await super.postHandleNewGalleries(galleriesAndPageInfo[0], cleanDuplicate: false);
+    state.rawRanklistGalleries = List<Gallery>.from(rawGalleries);
+    _recomputeRanklistSection(generation: requestGeneration);
 
     state.ranklistLoadingState = LoadingState.success;
     update([ranklistId]);
@@ -115,7 +179,10 @@ class DashboardPageLogic extends BasePageLogic {
       return;
     }
 
-    state.popularGalleries = await super.postHandleNewGalleries(galleriesPage.galleries, cleanDuplicate: false);
+    final int requestGeneration = contentFilterGeneration;
+    final List<Gallery> rawGalleries = await super.postHandleNewGalleries(galleriesPage.galleries, cleanDuplicate: false);
+    state.rawPopularGalleries = List<Gallery>.from(rawGalleries);
+    _recomputePopularSection(generation: requestGeneration);
 
     state.popularLoadingState = LoadingState.success;
     update([popularListId]);
@@ -132,7 +199,9 @@ class DashboardPageLogic extends BasePageLogic {
 
     await super.handleRefresh(updateId: galleryListId);
 
-    state.loadingState = state.refreshState;
-    update([loadingStateId]);
+    if (state.refreshState == LoadingState.error) {
+      state.loadingState = LoadingState.error;
+    }
+    update([bodyId, galleryListId, loadingStateId]);
   }
 }

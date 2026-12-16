@@ -5,6 +5,7 @@ import 'package:jhentai/src/pages/gallery/dashboard/simple/simple_dashboard_page
 
 import '../../../../routes/routes.dart';
 import '../../../../utils/route_util.dart';
+import '../../../../widget/content_filter_widgets.dart';
 import '../../../base/base_page.dart';
 import '../../../layout/mobile_v2/mobile_layout_page_v2_state.dart';
 
@@ -30,6 +31,7 @@ class SimpleDashboardPage extends BasePage {
   @override
   List<Widget> buildAppBarActions() {
     return [
+      const ContentFilterQuickButton(),
       IconButton(icon: const Icon(Icons.settings), onPressed: logic.handleTapFilterButton),
       IconButton(icon: const Icon(Icons.search), onPressed: () => toRoute(Routes.mobileV2Search)),
       IconButton(icon: const Icon(Icons.more_vert), onPressed: MobileLayoutPageV2State.scaffoldKey.currentState?.openEndDrawer),
