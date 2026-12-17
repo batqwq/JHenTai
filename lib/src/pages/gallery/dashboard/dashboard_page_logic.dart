@@ -57,7 +57,7 @@ class DashboardPageLogic extends BasePageLogic {
     final ContentFilterPartition partition = GayModeClassifier.partitionGalleries(
       rawGalleries: state.rawRanklistGalleries,
       config: effectiveContentFilterConfig,
-      fullColorVerdictLookup: fullColorService.getCachedVerdict,
+      fullColorVerdictLookup: lookupFullColorVerdict,
     );
     state.ranklistGalleries = partition.visible;
     preloadCoversIfNeeded(partition.visible);
@@ -69,7 +69,7 @@ class DashboardPageLogic extends BasePageLogic {
           final ContentFilterPartition updated = GayModeClassifier.partitionGalleries(
             rawGalleries: state.rawRanklistGalleries,
             config: effectiveContentFilterConfig,
-            fullColorVerdictLookup: fullColorService.getCachedVerdict,
+            fullColorVerdictLookup: lookupFullColorVerdict,
           );
           state.ranklistGalleries = updated.visible;
           update([ranklistId]);
@@ -82,7 +82,7 @@ class DashboardPageLogic extends BasePageLogic {
     final ContentFilterPartition partition = GayModeClassifier.partitionGalleries(
       rawGalleries: state.rawPopularGalleries,
       config: effectiveContentFilterConfig,
-      fullColorVerdictLookup: fullColorService.getCachedVerdict,
+      fullColorVerdictLookup: lookupFullColorVerdict,
     );
     state.popularGalleries = partition.visible;
     preloadCoversIfNeeded(partition.visible);
@@ -94,7 +94,7 @@ class DashboardPageLogic extends BasePageLogic {
           final ContentFilterPartition updated = GayModeClassifier.partitionGalleries(
             rawGalleries: state.rawPopularGalleries,
             config: effectiveContentFilterConfig,
-            fullColorVerdictLookup: fullColorService.getCachedVerdict,
+            fullColorVerdictLookup: lookupFullColorVerdict,
           );
           state.popularGalleries = updated.visible;
           update([popularListId]);

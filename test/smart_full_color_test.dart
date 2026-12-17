@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 import 'dart:typed_data';
@@ -629,6 +630,184 @@ void main() {
       expect(s2.getCachedVerdict(gallery), isNull);
       await s2.analyzeGallery(gallery);
       expect(detailCalls, 2);
+    });
+
+    test('P1 #3: cancelled waiters in _probeSemaphore short-circuit with cancelled and fire 0 fetches', () async {
+      final Completer<DetailPageInfo> blocker1 = Completer<DetailPageInfo>();
+      final Completer<DetailPageInfo> blocker2 = Completer<DetailPageInfo>();
+      final List<String> fetchedUrls = <String>[];
+      final Uint8List colorBytes = Uint8List.fromList(img.encodePng(_buildFullColorPage()));
+
+      DetailPageInfo makeInfo(int gid) => DetailPageInfo(
+            imageNoFrom: 0,
+            imageNoTo: 5,
+            imageCount: 6,
+            currentPageNo: 1,
+            pageCount: 1,
+            thumbnails: List<GalleryThumbnail>.generate(
+              6,
+              (int i) => GalleryThumbnail(
+                href: 'https://e-hentai.org/s/aaaaaaaaaa/$gid-${i + 1}',
+                isLarge: true,
+                thumbUrl: 'https://ehgt.org/t/$gid-$i.jpg',
+              ),
+            ),
+          );
+
+      final SmartFullColorService service = SmartFullColorService(
+        maxConcurrentProbes: 2,
+        detailPageFetcher: (String url, int page) {
+          fetchedUrls.add(url);
+          if (url.contains('/2101/')) {
+            return blocker1.future;
+          }
+          if (url.contains('/2102/')) {
+            return blocker2.future;
+          }
+          return Future<DetailPageInfo>.value(makeInfo(2106));
+        },
+        imageBytesFetcher: (_) async => colorBytes,
+        spriteBatchAnalyzer: (req) async => analyzeSpriteBatchTopLevel(req),
+        cacheReader: () async => null,
+        cacheWriter: (_) async {},
+      );
+
+      bool oldBatchCancelled = false;
+      final Future<FullColorVerdict> f1 = service.analyzeGallery(_makeGallery(gid: 2101), isCancelled: () => oldBatchCancelled);
+      final Future<FullColorVerdict> f2 = service.analyzeGallery(_makeGallery(gid: 2102), isCancelled: () => oldBatchCancelled);
+      // Queued behind permits 1 & 2:
+      final Future<FullColorVerdict> f3 = service.analyzeGallery(_makeGallery(gid: 2103), isCancelled: () => oldBatchCancelled);
+      final Future<FullColorVerdict> f4 = service.analyzeGallery(_makeGallery(gid: 2104), isCancelled: () => oldBatchCancelled);
+      final Future<FullColorVerdict> f5 = service.analyzeGallery(_makeGallery(gid: 2105), isCancelled: () => oldBatchCancelled);
+
+      // Cancel old batch and prune queued waiters immediately
+      oldBatchCancelled = true;
+      service.pruneCancelledProbes();
+
+      final List<FullColorVerdict> cancelledResults = await Future.wait([f3, f4, f5]);
+      for (final FullColorVerdict v in cancelledResults) {
+        expect(v.status, FullColorVerdictStatus.unknown);
+        expect(v.reason, 'cancelled');
+      }
+
+      // Enqueue a fresh non-cancelled gallery and release blockers
+      final Future<FullColorVerdict> fresh = service.analyzeGallery(_makeGallery(gid: 2106), isCancelled: () => false);
+      blocker1.complete(makeInfo(2101));
+      blocker2.complete(makeInfo(2102));
+
+      final FullColorVerdict v1 = await f1;
+      final FullColorVerdict v2 = await f2;
+      final FullColorVerdict vFresh = await fresh;
+
+      expect(v1.reason, 'cancelled');
+      expect(v2.reason, 'cancelled');
+      expect(vFresh.status, FullColorVerdictStatus.pass);
+      // Queued 2103, 2104, 2105 NEVER fired a single detail fetch!
+      expect(fetchedUrls.any((u) => u.contains('/2103/') || u.contains('/2104/') || u.contains('/2105/')), isFalse);
+      expect(fetchedUrls.any((u) => u.contains('/2106/')), isTrue);
+    });
+
+    test('P1 #3: shared in-flight key stays alive if only one of two callers cancels', () async {
+      final Completer<DetailPageInfo> completer = Completer<DetailPageInfo>();
+      final Uint8List colorBytes = Uint8List.fromList(img.encodePng(_buildFullColorPage()));
+
+      final SmartFullColorService service = SmartFullColorService(
+        detailPageFetcher: (_, __) => completer.future,
+        imageBytesFetcher: (_) async => colorBytes,
+        spriteBatchAnalyzer: (req) async => analyzeSpriteBatchTopLevel(req),
+        cacheReader: () async => null,
+        cacheWriter: (_) async {},
+      );
+
+      bool callerACancelled = false;
+      final Gallery g = _makeGallery(gid: 2110);
+      final Future<FullColorVerdict> fa = service.analyzeGallery(g, isCancelled: () => callerACancelled);
+      final Future<FullColorVerdict> fb = service.analyzeGallery(g, isCancelled: () => false);
+
+      callerACancelled = true;
+      completer.complete(
+        DetailPageInfo(
+          imageNoFrom: 0,
+          imageNoTo: 5,
+          imageCount: 6,
+          currentPageNo: 1,
+          pageCount: 1,
+          thumbnails: List<GalleryThumbnail>.generate(
+            6,
+            (int i) => GalleryThumbnail(
+              href: 'https://e-hentai.org/s/aaaaaaaaaa/2110-${i + 1}',
+              isLarge: true,
+              thumbUrl: 'https://ehgt.org/t/2110-$i.jpg',
+            ),
+          ),
+        ),
+      );
+
+      final FullColorVerdict vb = await fb;
+      await fa;
+      expect(vb.status, FullColorVerdictStatus.pass);
+    });
+
+    test('P2 #6: transient page 1 fetch error on short page 0 is NOT cached as insufficient_samples', () async {
+      int page1Attempts = 0;
+      final Uint8List colorBytes = Uint8List.fromList(img.encodePng(_buildFullColorPage()));
+
+      final SmartFullColorService service = SmartFullColorService(
+        detailPageFetcher: (String url, int page) async {
+          if (page == 0) {
+            return DetailPageInfo(
+              imageNoFrom: 0,
+              imageNoTo: 3,
+              imageCount: 8,
+              currentPageNo: 1,
+              pageCount: 2,
+              thumbnails: List<GalleryThumbnail>.generate(
+                4,
+                (int i) => GalleryThumbnail(
+                  href: 'https://e-hentai.org/s/aaaaaaaaaa/2120-${i + 1}',
+                  isLarge: true,
+                  thumbUrl: 'https://ehgt.org/t/2120-$i.jpg',
+                ),
+              ),
+            );
+          }
+          page1Attempts++;
+          if (page1Attempts == 1) {
+            throw Exception('transient page 1 timeout');
+          }
+          return DetailPageInfo(
+            imageNoFrom: 4,
+            imageNoTo: 7,
+            imageCount: 8,
+            currentPageNo: 2,
+            pageCount: 2,
+            thumbnails: List<GalleryThumbnail>.generate(
+              4,
+              (int i) => GalleryThumbnail(
+                href: 'https://e-hentai.org/s/aaaaaaaaaa/2120-${i + 5}',
+                isLarge: true,
+                thumbUrl: 'https://ehgt.org/t/2120-${i + 4}.jpg',
+              ),
+            ),
+          );
+        },
+        imageBytesFetcher: (_) async => colorBytes,
+        spriteBatchAnalyzer: (req) async => analyzeSpriteBatchTopLevel(req),
+        cacheReader: () async => null,
+        cacheWriter: (_) async {},
+      );
+
+      final Gallery gallery = _makeGallery(gid: 2120);
+      final FullColorVerdict first = await service.analyzeGallery(gallery);
+      expect(first.status, FullColorVerdictStatus.unknown);
+      expect(first.reason, 'network_error');
+      // Must NOT have cached insufficient_samples!
+      expect(service.getCachedVerdict(gallery), isNull);
+
+      // Retry after transient error clears -> succeeds!
+      final FullColorVerdict second = await service.analyzeGallery(gallery);
+      expect(second.status, FullColorVerdictStatus.pass);
+      expect(page1Attempts, 2);
     });
   });
 }

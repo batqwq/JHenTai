@@ -228,6 +228,15 @@ abstract class BasePage<L extends BasePageLogic, S extends BasePageState> extend
           init: logic,
           builder: (_) => LoadingStateIndicator(
             loadingState: state.loadingState,
+            idleWidgetBuilder: state.contentFilterPausedOnEmptyPages && logic.isContentFilterActive
+                ? () => state.galleries.isEmpty
+                    ? const SizedBox.shrink()
+                    : FilledButton.tonalIcon(
+                        onPressed: logic.loadMore,
+                        icon: const Icon(Icons.download_outlined, size: 18),
+                        label: Text('contentFilterContinueLoading'.tr),
+                      )
+                : null,
             errorTapCallback: () {
               log.info('LoadMoreIndicator errorTapCallback => loadMore');
               logic.loadMore();
@@ -249,7 +258,7 @@ abstract class BasePage<L extends BasePageLogic, S extends BasePageState> extend
         handleTapCard: logic.handleTapGalleryCard,
         handleLongPressCard: (gallery, position) => logic.handleLongPressCard(context, gallery, position: position),
         handleSecondaryTapCard: (gallery, position) => logic.handleSecondaryTapCard(context, gallery, position: position),
-        handleLoadMore: logic.loadMore,
+        handleLoadMore: state.contentFilterPausedOnEmptyPages ? null : logic.loadMore,
       ),
     );
   }

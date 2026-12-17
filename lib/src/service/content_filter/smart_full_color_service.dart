@@ -31,18 +31,46 @@ typedef SpriteBatchAnalyzer = Future<Map<int, PageColorAnalysisResult>> Function
 typedef VerdictCacheReader = Future<String?> Function();
 typedef VerdictCacheWriter = Future<void> Function(String encodedJson);
 typedef NowProvider = DateTime Function();
+typedef ProbeCancellationCheck = bool Function();
 
 SmartFullColorService smartFullColorService = SmartFullColorService();
+
+class _SemaphoreWaiter {
+  final Completer<bool> completer;
+  final ProbeCancellationCheck? isCancelled;
+
+  _SemaphoreWaiter(this.completer, this.isCancelled);
+}
 
 class _AsyncSemaphore {
   final int maxPermits;
   int _active = 0;
-  final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
+  final Queue<_SemaphoreWaiter> _waiters = Queue<_SemaphoreWaiter>();
 
   _AsyncSemaphore(this.maxPermits) : assert(maxPermits > 0);
 
-  Future<T> run<T>(Future<T> Function() action) async {
-    await _acquire();
+  Future<T> run<T>(
+    Future<T> Function() action, {
+    ProbeCancellationCheck? isCancelled,
+    T Function()? onCancelled,
+  }) async {
+    if (isCancelled?.call() == true && onCancelled != null) {
+      return onCancelled();
+    }
+
+    final bool acquired = await _acquire(isCancelled: isCancelled);
+    if (!acquired) {
+      if (onCancelled != null) {
+        return onCancelled();
+      }
+      throw StateError('Semaphore waiter cancelled without onCancelled handler');
+    }
+
+    if (isCancelled?.call() == true && onCancelled != null) {
+      _release();
+      return onCancelled();
+    }
+
     try {
       return await action();
     } finally {
@@ -50,27 +78,71 @@ class _AsyncSemaphore {
     }
   }
 
-  Future<void> _acquire() {
+  Future<bool> _acquire({ProbeCancellationCheck? isCancelled}) {
+    if (isCancelled?.call() == true) {
+      return Future<bool>.value(false);
+    }
     if (_active < maxPermits) {
       _active++;
-      return Future<void>.value();
+      return Future<bool>.value(true);
     }
-    final Completer<void> completer = Completer<void>();
-    _waiters.addLast(completer);
+    final Completer<bool> completer = Completer<bool>();
+    _waiters.addLast(_SemaphoreWaiter(completer, isCancelled));
     return completer.future;
   }
 
   void _release() {
-    if (_waiters.isNotEmpty) {
-      final Completer<void> next = _waiters.removeFirst();
-      if (!next.isCompleted) {
-        next.complete();
+    while (_waiters.isNotEmpty) {
+      final _SemaphoreWaiter next = _waiters.removeFirst();
+      if (next.completer.isCompleted) {
+        continue;
       }
+      if (next.isCancelled?.call() == true) {
+        next.completer.complete(false);
+        continue;
+      }
+      next.completer.complete(true);
       return;
     }
     if (_active > 0) {
       _active--;
     }
+  }
+
+  void pruneCancelledWaiters() {
+    if (_waiters.isEmpty) {
+      return;
+    }
+    final Queue<_SemaphoreWaiter> remaining = Queue<_SemaphoreWaiter>();
+    while (_waiters.isNotEmpty) {
+      final _SemaphoreWaiter waiter = _waiters.removeFirst();
+      if (waiter.completer.isCompleted) {
+        continue;
+      }
+      if (waiter.isCancelled?.call() == true) {
+        waiter.completer.complete(false);
+      } else {
+        remaining.addLast(waiter);
+      }
+    }
+    _waiters.addAll(remaining);
+  }
+}
+
+class _InFlightProbe {
+  final List<ProbeCancellationCheck> callerChecks = <ProbeCancellationCheck>[];
+  late final Future<FullColorVerdict> future;
+
+  bool get isAllCallersCancelled {
+    if (callerChecks.isEmpty) {
+      return false;
+    }
+    for (final ProbeCancellationCheck check in callerChecks) {
+      if (!check()) {
+        return false;
+      }
+    }
+    return true;
   }
 }
 
@@ -94,7 +166,7 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
   final _AsyncSemaphore _decodeSemaphore = _AsyncSemaphore(1);
 
   final Map<String, FullColorVerdict> _cache = <String, FullColorVerdict>{};
-  final Map<String, Future<FullColorVerdict>> _inFlight = <String, Future<FullColorVerdict>>{};
+  final Map<String, _InFlightProbe> _inFlight = <String, _InFlightProbe>{};
 
   DateTime? _cooldownUntil;
   Timer? _persistTimer;
@@ -175,8 +247,25 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
     return false;
   }
 
+  /// Evicts any queued probes whose callers have all been cancelled so they resolve immediately
+  /// without consuming network permits or starving newer queries.
+  void pruneCancelledProbes() {
+    _probeSemaphore.pruneCancelledWaiters();
+    _decodeSemaphore.pruneCancelledWaiters();
+  }
+
+  FullColorVerdict _cancelledVerdict() {
+    return FullColorVerdict(
+      status: FullColorVerdictStatus.unknown,
+      reason: 'cancelled',
+      algoVersion: FullColorVerdict.currentAlgoVersion,
+      updatedAtEpochMs: _now().millisecondsSinceEpoch,
+    );
+  }
+
   /// Synchronously looks up a valid, non-expired verdict from memory cache (or tag fast-path).
-  /// Returns a pending verdict if an analysis is currently in flight, or `null` if not yet analyzed.
+  /// Returns a pending verdict if an active (non-cancelled) analysis is currently in flight,
+  /// or `null` if not yet analyzed.
   FullColorVerdict? getCachedVerdict(Gallery gallery) {
     if (hasFullColorTag(gallery)) {
       return FullColorVerdict(
@@ -197,7 +286,8 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
       }
     }
 
-    if (_inFlight.containsKey(key)) {
+    final _InFlightProbe? inFlight = _inFlight[key];
+    if (inFlight != null && !inFlight.isAllCallersCancelled) {
       return FullColorVerdict(
         status: FullColorVerdictStatus.pending,
         reason: 'pending',
@@ -210,7 +300,18 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
   }
 
   /// Evaluates a gallery using tag fast-path, cache, in-flight deduplication, or inner-page sampling.
-  Future<FullColorVerdict> analyzeGallery(Gallery gallery) async {
+  ///
+  /// [isCancelled] is checked while queued in the semaphore and before every network/decode step.
+  /// If all callers sharing an in-flight key are cancelled, the probe short-circuits immediately
+  /// with `status: unknown, reason: 'cancelled'` without firing further network requests.
+  Future<FullColorVerdict> analyzeGallery(
+    Gallery gallery, {
+    ProbeCancellationCheck? isCancelled,
+  }) async {
+    if (isCancelled?.call() == true) {
+      return _cancelledVerdict();
+    }
+
     if (hasFullColorTag(gallery)) {
       return FullColorVerdict(
         status: FullColorVerdictStatus.pass,
@@ -229,9 +330,10 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
       _cache.remove(key);
     }
 
-    final Future<FullColorVerdict>? existing = _inFlight[key];
-    if (existing != null) {
-      return existing;
+    final _InFlightProbe? existing = _inFlight[key];
+    if (existing != null && !existing.isAllCallersCancelled) {
+      existing.callerChecks.add(isCancelled ?? _neverCancelled);
+      return existing.future;
     }
 
     if (isInCooldown) {
@@ -243,18 +345,37 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
       );
     }
 
-    final Future<FullColorVerdict> future = _probeSemaphore.run(() => _runProbe(gallery, key));
-    _inFlight[key] = future;
+    final _InFlightProbe probe = _InFlightProbe();
+    probe.callerChecks.add(isCancelled ?? _neverCancelled);
+    bool allCancelled() => probe.isAllCallersCancelled;
+
+    final Future<FullColorVerdict> future = _probeSemaphore.run<FullColorVerdict>(
+      () => _runProbe(gallery, key, allCancelled),
+      isCancelled: allCancelled,
+      onCancelled: _cancelledVerdict,
+    );
+    probe.future = future;
+    _inFlight[key] = probe;
     try {
       return await future;
     } finally {
-      if (identical(_inFlight[key], future)) {
+      if (identical(_inFlight[key], probe)) {
         _inFlight.remove(key);
       }
     }
   }
 
-  Future<FullColorVerdict> _runProbe(Gallery gallery, String cacheKey) async {
+  static bool _neverCancelled() => false;
+
+  Future<FullColorVerdict> _runProbe(
+    Gallery gallery,
+    String cacheKey,
+    ProbeCancellationCheck isCancelled,
+  ) async {
+    if (isCancelled()) {
+      return _cancelledVerdict();
+    }
+
     if (isInCooldown) {
       return FullColorVerdict(
         status: FullColorVerdictStatus.unknown,
@@ -268,18 +389,32 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
     try {
       page0 = await _detailPageFetcher(gallery.galleryUrl.url, 0);
     } catch (e) {
+      if (isCancelled()) {
+        return _cancelledVerdict();
+      }
       return _handleProbeError(e, gallery);
     }
 
+    if (isCancelled()) {
+      return _cancelledVerdict();
+    }
+
     final List<GalleryThumbnail> thumbnails = List<GalleryThumbnail>.from(page0.thumbnails);
+    bool page1FetchFailedTransiently = false;
 
     // Fetch at most 1 extra preview page only if page 0 doesn't cover enough inner pages
     // (need at least 7 thumbnails to have 5 inner pages after skipping cover & inside cover).
     if (thumbnails.length < 7 && page0.pageCount > 1) {
+      if (isCancelled()) {
+        return _cancelledVerdict();
+      }
       try {
         final DetailPageInfo page1 = await _detailPageFetcher(gallery.galleryUrl.url, 1);
         thumbnails.addAll(page1.thumbnails);
       } catch (e) {
+        if (isCancelled()) {
+          return _cancelledVerdict();
+        }
         if (_isRateLimitOrQuotaError(e)) {
           _triggerCooldown();
           return FullColorVerdict(
@@ -289,12 +424,25 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
             updatedAtEpochMs: _now().millisecondsSinceEpoch,
           );
         }
-        // Non-fatal: continue with page 0 thumbnails if available.
+        // Mark transient page-1 error so we never cache a false insufficient_samples verdict.
+        page1FetchFailedTransiently = true;
       }
+    }
+
+    if (isCancelled()) {
+      return _cancelledVerdict();
     }
 
     final List<int> initialIndices = FullColorAnalyzer.selectInitialInnerPageIndices(thumbnails.length);
     if (initialIndices.length < 3) {
+      if (page1FetchFailedTransiently) {
+        return FullColorVerdict(
+          status: FullColorVerdictStatus.unknown,
+          reason: 'network_error',
+          algoVersion: FullColorVerdict.currentAlgoVersion,
+          updatedAtEpochMs: _now().millisecondsSinceEpoch,
+        );
+      }
       final FullColorVerdict verdict = FullColorAnalyzer.computeMajorityVerdict(
         coloredSamples: 0,
         monochromeSamples: 0,
@@ -315,8 +463,9 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
     final Set<int> sampledIndices = <int>{};
     int coloredSamples = 0;
     int monochromeSamples = 0;
-    bool encounteredTransientError = false;
+    bool encounteredTransientError = page1FetchFailedTransiently;
     bool encounteredRateLimit = false;
+    bool encounteredCancellation = false;
 
     Future<void> sampleBatch(List<int> indices) async {
       final Map<String, List<SpriteCropSpec>> byUrl = <String, List<SpriteCropSpec>>{};
@@ -341,7 +490,10 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
       }
 
       for (final MapEntry<String, List<SpriteCropSpec>> entry in byUrl.entries) {
-        if (encounteredRateLimit) {
+        if (encounteredRateLimit || isCancelled()) {
+          if (isCancelled()) {
+            encounteredCancellation = true;
+          }
           break;
         }
         final String url = entry.key;
@@ -351,6 +503,10 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
             bytes = await _imageBytesFetcher(url);
             downloadedSprites[url] = bytes;
           } catch (e) {
+            if (isCancelled()) {
+              encounteredCancellation = true;
+              break;
+            }
             if (_isRateLimitOrQuotaError(e)) {
               _triggerCooldown();
               encounteredRateLimit = true;
@@ -361,19 +517,35 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
           }
         }
 
-        Map<int, PageColorAnalysisResult> batchResults;
+        if (isCancelled()) {
+          encounteredCancellation = true;
+          break;
+        }
+
+        Map<int, PageColorAnalysisResult>? batchResults;
         try {
-          batchResults = await _decodeSemaphore.run(
+          batchResults = await _decodeSemaphore.run<Map<int, PageColorAnalysisResult>?>(
             () => _spriteBatchAnalyzer(
               SpriteBatchAnalyzeRequest(
                 imageBytes: bytes!,
                 crops: entry.value,
               ),
             ),
+            isCancelled: isCancelled,
+            onCancelled: () => null,
           );
         } catch (_) {
+          if (isCancelled()) {
+            encounteredCancellation = true;
+            break;
+          }
           encounteredTransientError = true;
           continue;
+        }
+
+        if (batchResults == null || isCancelled()) {
+          encounteredCancellation = true;
+          break;
         }
 
         for (final PageColorAnalysisResult result in batchResults.values) {
@@ -394,6 +566,9 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
 
     // Round 1: sample 3 evenly spaced inner pages.
     await sampleBatch(initialIndices);
+    if (encounteredCancellation || isCancelled()) {
+      return _cancelledVerdict();
+    }
     if (encounteredRateLimit) {
       return FullColorVerdict(
         status: FullColorVerdictStatus.unknown,
@@ -417,6 +592,10 @@ class SmartFullColorService with JHLifeCircleBeanErrorCatch implements JHLifeCir
       if (additionalIndices.isNotEmpty) {
         await sampleBatch(additionalIndices);
       }
+    }
+
+    if (encounteredCancellation || isCancelled()) {
+      return _cancelledVerdict();
     }
 
     if (encounteredRateLimit) {

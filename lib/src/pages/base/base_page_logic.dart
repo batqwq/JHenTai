@@ -68,6 +68,8 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
 
   int get contentFilterGeneration => _contentFilterGeneration;
 
+  final Map<String, FullColorVerdict> _transientFullColorVerdicts = <String, FullColorVerdict>{};
+
   Worker? _contentFilterWorker;
 
   SmartFullColorService get fullColorService => smartFullColorService;
@@ -128,6 +130,8 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
   @override
   void onClose() {
     _contentFilterGeneration++;
+    _transientFullColorVerdicts.clear();
+    fullColorService.pruneCancelledProbes();
     _contentFilterWorker?.dispose();
     _contentFilterWorker = null;
     super.onClose();
@@ -135,11 +139,13 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
 
   int bumpContentFilterGeneration() {
     _contentFilterGeneration++;
+    _transientFullColorVerdicts.clear();
+    fullColorService.pruneCancelledProbes();
     return _contentFilterGeneration;
   }
 
   void resetContentFilterState({bool clearRaw = true}) {
-    _contentFilterGeneration++;
+    bumpContentFilterGeneration();
     if (clearRaw) {
       state.rawGalleries.clear();
     }
@@ -187,11 +193,15 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
     }
   }
 
+  FullColorVerdict? lookupFullColorVerdict(Gallery gallery) {
+    return fullColorService.getCachedVerdict(gallery) ?? _transientFullColorVerdicts[gallery.galleryUrl.url];
+  }
+
   ContentFilterPartition recomputeContentFilterFromRaw({bool preloadVisibleCovers = false}) {
     final ContentFilterPartition partition = GayModeClassifier.partitionGalleries(
       rawGalleries: state.rawGalleries,
       config: effectiveContentFilterConfig,
-      fullColorVerdictLookup: fullColorService.getCachedVerdict,
+      fullColorVerdictLookup: lookupFullColorVerdict,
     );
 
     state.galleries = partition.visible;
@@ -215,13 +225,21 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
       return;
     }
 
+    bool isProbeCancelled() =>
+        isClosed ||
+        generation != _contentFilterGeneration ||
+        !enableContentFilter ||
+        !currentContentFilterConfig.enableSmartFullColorMode;
+
     for (final Gallery gallery in candidates) {
-      fullColorService.analyzeGallery(gallery).then((_) {
-        if (isClosed ||
-            generation != _contentFilterGeneration ||
-            !enableContentFilter ||
-            !currentContentFilterConfig.enableSmartFullColorMode) {
+      fullColorService.analyzeGallery(gallery, isCancelled: isProbeCancelled).then((FullColorVerdict verdict) {
+        if (isProbeCancelled()) {
           return;
+        }
+        if (verdict.isTransientError && verdict.reason != 'cancelled') {
+          _transientFullColorVerdicts[gallery.galleryUrl.url] = verdict;
+        } else if (!verdict.isTransientError) {
+          _transientFullColorVerdicts.remove(gallery.galleryUrl.url);
         }
         if (onVerdictReady != null) {
           onVerdictReady();
@@ -283,13 +301,13 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
       galleryPage = await getGalleryPage();
     } on DioException catch (e) {
       log.error('refreshGalleryFailed'.tr, e.errorMsg);
-      snack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
+      showErrorSnack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
       state.refreshState = LoadingState.error;
       updateSafely([refreshStateId]);
       return;
     } on EHSiteException catch (e) {
       log.error('refreshGalleryFailed'.tr, e.message);
-      snack(
+      showErrorSnack(
         'refreshGalleryFailed'.tr,
         e.message,
         isShort: true,
@@ -300,7 +318,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
       return;
     } catch (e) {
       log.error('refreshGalleryFailed'.tr, e.toString());
-      snack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
+      showErrorSnack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
       state.refreshState = LoadingState.error;
       updateSafely([refreshStateId]);
       return;
@@ -345,12 +363,12 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
         nextPage = await getGalleryPage(nextGid: prevCursor);
       } on DioException catch (e) {
         log.error('refreshGalleryFailed'.tr, e.errorMsg);
-        snack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
+        showErrorSnack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
         hitExtraPageError = true;
         break;
       } on EHSiteException catch (e) {
         log.error('refreshGalleryFailed'.tr, e.message);
-        snack(
+        showErrorSnack(
           'refreshGalleryFailed'.tr,
           e.message,
           isShort: true,
@@ -360,7 +378,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
         break;
       } catch (e) {
         log.error('refreshGalleryFailed'.tr, e.toString());
-        snack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
+        showErrorSnack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
         hitExtraPageError = true;
         break;
       }
@@ -451,13 +469,13 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
       galleryPage = await getGalleryPage(prevGid: state.prevGid);
     } on DioException catch (e) {
       log.error('getGalleriesFailed'.tr, e.errorMsg);
-      snack('getGalleriesFailed'.tr, e.errorMsg ?? '', isShort: true);
+      showErrorSnack('getGalleriesFailed'.tr, e.errorMsg ?? '', isShort: true);
       state.loadingState = prevState;
       updateSafely([loadingStateId]);
       return;
     } on EHSiteException catch (e) {
       log.error('getGalleriesFailed'.tr, e.message);
-      snack(
+      showErrorSnack(
         'getGalleriesFailed'.tr,
         e.message,
         isShort: true,
@@ -468,7 +486,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
       return;
     } catch (e) {
       log.error('getGalleriesFailed'.tr, e.toString());
-      snack('getGalleriesFailed'.tr, e.toString(), isShort: true);
+      showErrorSnack('getGalleriesFailed'.tr, e.toString(), isShort: true);
       state.loadingState = prevState;
       updateSafely([loadingStateId]);
       return;
@@ -620,7 +638,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
       state.loadingState = LoadingState.noMore;
     } else {
       state.loadingState = LoadingState.idle;
-      if (isContentFilterActive && totalAddedVisible == 0 && state.galleries.isEmpty) {
+      if (isContentFilterActive && totalAddedVisible == 0) {
         state.contentFilterPausedOnEmptyPages = true;
       }
     }
@@ -649,13 +667,13 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
       galleryPage = await getGalleryPage(nextGid: state.nextGid, prevGid: state.prevGid, seek: dateTime);
     } on DioException catch (e) {
       log.error('getGalleriesFailed'.tr, e.errorMsg);
-      snack('getGalleriesFailed'.tr, e.errorMsg ?? '', isShort: true);
+      showErrorSnack('getGalleriesFailed'.tr, e.errorMsg ?? '', isShort: true);
       state.loadingState = LoadingState.error;
       updateSafely([loadingStateId]);
       return;
     } on EHSiteException catch (e) {
       log.error('getGalleriesFailed'.tr, e.message);
-      snack(
+      showErrorSnack(
         'getGalleriesFailed'.tr,
         e.message,
         isShort: true,
@@ -666,7 +684,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
       return;
     } catch (e) {
       log.error('getGalleriesFailed'.tr, e.toString());
-      snack('getGalleriesFailed'.tr, e.toString(), isShort: true);
+      showErrorSnack('getGalleriesFailed'.tr, e.toString(), isShort: true);
       state.loadingState = LoadingState.error;
       updateSafely([loadingStateId]);
       return;
@@ -719,7 +737,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin {
         nextPage = await getGalleryPage(nextGid: prevCursor);
       } catch (e) {
         log.error('getGalleriesFailed'.tr, e.toString());
-        snack('getGalleriesFailed'.tr, e.toString(), isShort: true);
+        showErrorSnack('getGalleriesFailed'.tr, e.toString(), isShort: true);
         hitExtraPageError = true;
         break;
       }

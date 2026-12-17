@@ -10,7 +10,6 @@ import 'package:jhentai/src/service/content_filter/content_filter_models.dart';
 import '../../mixin/scroll_to_top_state_mixin.dart';
 import '../../model/gallery.dart';
 import '../../service/log.dart';
-import '../../utils/snack_util.dart';
 import '../../utils/uuid_util.dart';
 import '../../widget/jump_page_dialog.dart';
 import '../../widget/loading_state_indicator.dart';
@@ -90,13 +89,13 @@ abstract class OldBasePageLogic extends BasePageLogic {
       galleriesAndPageInfo = await getGalleriesAndPageInfoByPage(0);
     } on DioException catch (e) {
       log.error('refreshGalleryFailed'.tr, e.errorMsg);
-      snack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
+      showErrorSnack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
       state.refreshState = LoadingState.error;
       updateSafely([refreshStateId]);
       return;
     } catch (e) {
       log.error('refreshGalleryFailed'.tr, e.toString());
-      snack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
+      showErrorSnack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
       state.refreshState = LoadingState.error;
       updateSafely([refreshStateId]);
       return;
@@ -142,12 +141,12 @@ abstract class OldBasePageLogic extends BasePageLogic {
         nextPageInfo = await getGalleriesAndPageInfoByPage(targetPageIndex);
       } on DioException catch (e) {
         log.error('refreshGalleryFailed'.tr, e.errorMsg);
-        snack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
+        showErrorSnack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
         hitExtraPageError = true;
         break;
       } catch (e) {
         log.error('refreshGalleryFailed'.tr, e.toString());
-        snack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
+        showErrorSnack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
         hitExtraPageError = true;
         break;
       }
@@ -214,13 +213,13 @@ abstract class OldBasePageLogic extends BasePageLogic {
       galleriesAndPageInfo = await getGalleriesAndPageInfoByPage(state.prevPageIndexToLoad!);
     } on DioException catch (e) {
       log.error('getGalleriesFailed'.tr, e.errorMsg);
-      snack('getGalleriesFailed'.tr, e.errorMsg ?? '', isShort: true);
+      showErrorSnack('getGalleriesFailed'.tr, e.errorMsg ?? '', isShort: true);
       state.loadingState = prevState;
       updateSafely([loadingStateId]);
       return;
     } catch (e) {
       log.error('getGalleriesFailed'.tr, e.toString());
-      snack('getGalleriesFailed'.tr, e.toString(), isShort: true);
+      showErrorSnack('getGalleriesFailed'.tr, e.toString(), isShort: true);
       state.loadingState = prevState;
       updateSafely([loadingStateId]);
       return;
@@ -291,7 +290,7 @@ abstract class OldBasePageLogic extends BasePageLogic {
         galleriesAndPageInfo = await getGalleriesAndPageInfoByPage(currentPageIndex);
       } on DioException catch (e) {
         log.error('getGalleriesFailed'.tr, e.errorMsg);
-        snack('getGalleriesFailed'.tr, e.errorMsg ?? '', isShort: true);
+        showErrorSnack('getGalleriesFailed'.tr, e.errorMsg ?? '', isShort: true);
         if (extraPagesFetched == 0) {
           state.loadingState = LoadingState.error;
           updateSafely([loadingStateId]);
@@ -301,7 +300,7 @@ abstract class OldBasePageLogic extends BasePageLogic {
         break;
       } catch (e) {
         log.error('getGalleriesFailed'.tr, e.toString());
-        snack('getGalleriesFailed'.tr, e.toString(), isShort: true);
+        showErrorSnack('getGalleriesFailed'.tr, e.toString(), isShort: true);
         if (extraPagesFetched == 0) {
           state.loadingState = LoadingState.error;
           updateSafely([loadingStateId]);
@@ -368,7 +367,7 @@ abstract class OldBasePageLogic extends BasePageLogic {
       state.loadingState = LoadingState.noMore;
     } else {
       state.loadingState = LoadingState.idle;
-      if (isContentFilterActive && totalAddedVisible == 0 && state.galleries.isEmpty) {
+      if (isContentFilterActive && totalAddedVisible == 0) {
         state.contentFilterPausedOnEmptyPages = true;
       }
     }
@@ -399,13 +398,13 @@ abstract class OldBasePageLogic extends BasePageLogic {
       galleriesAndPageInfo = await getGalleriesAndPageInfoByPage(pageIndex);
     } on DioException catch (e) {
       log.error('refreshGalleryFailed'.tr, e.errorMsg);
-      snack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
+      showErrorSnack('refreshGalleryFailed'.tr, e.errorMsg ?? '', isShort: true);
       state.loadingState = LoadingState.error;
       updateSafely([loadingStateId]);
       return;
     } catch (e) {
       log.error('refreshGalleryFailed'.tr, e.toString());
-      snack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
+      showErrorSnack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
       state.loadingState = LoadingState.error;
       updateSafely([loadingStateId]);
       return;
@@ -457,7 +456,7 @@ abstract class OldBasePageLogic extends BasePageLogic {
         nextPageInfo = await getGalleriesAndPageInfoByPage(targetPageIndex);
       } catch (e) {
         log.error('refreshGalleryFailed'.tr, e.toString());
-        snack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
+        showErrorSnack('refreshGalleryFailed'.tr, e.toString(), isShort: true);
         hitExtraPageError = true;
         break;
       }

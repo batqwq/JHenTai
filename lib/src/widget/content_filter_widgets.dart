@@ -50,8 +50,14 @@ Future<void> showContentFilterBottomSheet(BuildContext context) {
                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                     child: Row(
                       children: [
-                        Text('gayModeLevel'.tr, style: Theme.of(sheetContext).textTheme.bodyMedium),
-                        const Spacer(),
+                        Expanded(
+                          child: Text(
+                            'gayModeLevel'.tr,
+                            style: Theme.of(sheetContext).textTheme.bodyMedium,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
                         SegmentedButton<GayModeLevel>(
                           segments: [
                             ButtonSegment<GayModeLevel>(
@@ -397,22 +403,32 @@ class ContentFilterUnknownSectionHeader extends StatelessWidget {
               color: theme.colorScheme.onSurfaceVariant,
             ),
             const SizedBox(width: 6),
-            Text(
-              '${'contentFilterUnknownSection'.tr} ($unknownCount)',
-              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-            ),
-            if (pendingCount > 0) ...[
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 12,
-                height: 12,
-                child: CircularProgressIndicator(
-                  strokeWidth: 1.8,
-                  color: UIConfig.primaryColor(context),
-                ),
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      '${'contentFilterUnknownSection'.tr} ($unknownCount)',
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
+                  ),
+                  if (pendingCount > 0) ...[
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.8,
+                        color: UIConfig.primaryColor(context),
+                      ),
+                    ),
+                  ],
+                ],
               ),
-            ],
-            const Spacer(),
+            ),
+            const SizedBox(width: 8),
             Text(
               expanded ? 'contentFilterHideUnknown'.tr : 'contentFilterViewUnknown'.tr,
               style: theme.textTheme.labelMedium?.copyWith(color: UIConfig.primaryColor(context)),

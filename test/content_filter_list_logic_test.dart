@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jhentai/src/database/database.dart';
@@ -468,6 +469,228 @@ void main() {
       expect(params['f_search'], 'artist:example language:"chinese\$"');
       expect(params['f_search'].toString(), isNot(contains('yaoi')));
       expect(params['f_search'].toString(), isNot(contains('full color')));
+    });
+
+    test('P0: non-empty visible list hitting 2-extra-page cap sets contentFilterPausedOnEmptyPages on BasePageLogic and OldBasePageLogic', () async {
+      final SmartFullColorService service = SmartFullColorService(
+        cacheReader: () async => null,
+        cacheWriter: (_) async {},
+      );
+      preferenceSetting.enableGayMode.value = true;
+
+      // Page 0 has a passing gallery so state.galleries is NON-EMPTY.
+      // Next 3 pages (cursor_1, cursor_2, cursor_3) all have 0 passing galleries.
+      // Page 4 (cursor_4) has another passing gallery.
+      final Map<String?, GalleryPageInfo> pages = {
+        null: GalleryPageInfo(
+          galleries: [_makeGallery(gid: 700, rawTags: {'male': ['yaoi']})],
+          nextGid: 'c1',
+        ),
+        'c1': GalleryPageInfo(galleries: [_makeGallery(gid: 701)], nextGid: 'c2'),
+        'c2': GalleryPageInfo(galleries: [_makeGallery(gid: 702)], nextGid: 'c3'),
+        'c3': GalleryPageInfo(galleries: [_makeGallery(gid: 703)], nextGid: 'c4'),
+        'c4': GalleryPageInfo(
+          galleries: [_makeGallery(gid: 704, rawTags: {'male': ['bara']})],
+          nextGid: null,
+        ),
+      };
+
+      final _TestBasePageLogic logic = _TestBasePageLogic(
+        service: service,
+        pageFetcher: (String? cursor) async => pages[cursor]!,
+      );
+      logic.onInit();
+
+      // First load gets gid 700 (non-empty visible list)
+      await logic.loadMore();
+      expect(logic.state.galleries.map((g) => g.gid).toList(), [700]);
+      expect(logic.state.contentFilterPausedOnEmptyPages, isFalse);
+
+      // Next loadMore hits c1, c2, c3 (1 initial + 2 extra = cap) with 0 new visible items!
+      await logic.loadMore();
+      expect(logic.requestedCursors, [null, 'c1', 'c2', 'c3']);
+      expect(logic.state.galleries.map((g) => g.gid).toList(), [700]);
+      expect(logic.state.unknownGalleries.map((g) => g.gid).toList(), [701, 702, 703]);
+      // CRITICAL P0 GUARD: must pause even though galleries is non-empty!
+      expect(logic.state.contentFilterPausedOnEmptyPages, isTrue);
+      expect(logic.state.loadingState, LoadingState.idle);
+
+      // Explicit user tap on "Continue loading" resumes from c4 and clears pause!
+      await logic.loadMore();
+      expect(logic.requestedCursors, [null, 'c1', 'c2', 'c3', 'c4']);
+      expect(logic.state.galleries.map((g) => g.gid).toList(), [700, 704]);
+      expect(logic.state.contentFilterPausedOnEmptyPages, isFalse);
+      expect(logic.state.loadingState, LoadingState.noMore);
+
+      logic.onClose();
+
+      // Also verify OldBasePageLogic non-empty list pause behavior
+      final _TestOldBasePageLogic oldLogic = _TestOldBasePageLogic(
+        service: service,
+        pageFetcher: (int pageIndex) async => [
+          [
+            pageIndex == 0 || pageIndex == 4
+                ? _makeGallery(gid: 750 + pageIndex, rawTags: {'male': ['yaoi']})
+                : _makeGallery(gid: 750 + pageIndex),
+          ],
+          5,
+          pageIndex > 0 ? pageIndex - 1 : null,
+          pageIndex < 4 ? pageIndex + 1 : null,
+        ],
+      );
+      oldLogic.onInit();
+
+      await oldLogic.loadMore();
+      expect(oldLogic.state.galleries.map((g) => g.gid).toList(), [750]);
+      expect(oldLogic.state.contentFilterPausedOnEmptyPages, isFalse);
+
+      await oldLogic.loadMore();
+      expect(oldLogic.requestedPages, [0, 1, 2, 3]);
+      expect(oldLogic.state.galleries.map((g) => g.gid).toList(), [750]);
+      expect(oldLogic.state.contentFilterPausedOnEmptyPages, isTrue);
+
+      oldLogic.onClose();
+    });
+
+    test('P1 #2: transient Smart Full-Color failure settles pendingCount to 0 and does not re-queue on scroll while keeping global cache clean', () async {
+      final Map<int, int> probeAttempts = <int, int>{};
+      bool failGid800 = true;
+
+      final SmartFullColorService service = SmartFullColorService(
+        detailPageFetcher: (String url, int page) async {
+          final int gid = url.contains('/800/') ? 800 : 801;
+          probeAttempts[gid] = (probeAttempts[gid] ?? 0) + 1;
+          if (gid == 800 && failGid800) {
+            throw Exception('transient probe error');
+          }
+          return DetailPageInfo(
+            imageNoFrom: 0,
+            imageNoTo: 5,
+            imageCount: 6,
+            currentPageNo: 1,
+            pageCount: 1,
+            thumbnails: List<GalleryThumbnail>.generate(
+              6,
+              (int i) => GalleryThumbnail(
+                href: 'https://e-hentai.org/s/aaaaaaaaaa/$gid-${i + 1}',
+                isLarge: true,
+                thumbUrl: 'https://ehgt.org/t/$gid-$i.jpg',
+              ),
+            ),
+          );
+        },
+        imageBytesFetcher: (_) async => Uint8List.fromList([1, 2, 3]),
+        spriteBatchAnalyzer: (req) async => {
+          for (final SpriteCropSpec c in req.crops)
+            c.sampleIndex: const PageColorAnalysisResult(isValid: true, isColored: true, reason: 'colored'),
+        },
+        cacheReader: () async => null,
+        cacheWriter: (_) async {},
+      );
+
+      preferenceSetting.enableSmartFullColorMode.value = true;
+
+      final Gallery g799 = _makeGallery(gid: 799, rawTags: {'other': ['full color']});
+      final Gallery g800 = _makeGallery(gid: 800);
+      final Gallery g801 = _makeGallery(gid: 801);
+
+      final _TestBasePageLogic logic = _TestBasePageLogic(
+        service: service,
+        pageFetcher: (String? cursor) async {
+          if (cursor == null) {
+            return GalleryPageInfo(galleries: [g799, g800], nextGid: 'p2');
+          }
+          return GalleryPageInfo(galleries: [g801], nextGid: null);
+        },
+      );
+      logic.onInit();
+
+      // Load page 1 (g799 passes by tag; g800 fails transiently)
+      await logic.loadMore();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(probeAttempts[800], 1);
+      // Pending count MUST settle to 0 (no infinite Analyzing spinner)
+      expect(logic.state.contentFilterPendingCount, 0);
+      expect(logic.state.galleries.map((g) => g.gid).toList(), [799]);
+      expect(logic.state.unknownGalleries.map((g) => g.gid).toList(), [800]);
+      // Global cache stays clean (transient error NOT cached globally!)
+      expect(service.getCachedVerdict(g800), isNull);
+
+      // Load page 2 -> must NOT re-queue g800!
+      await logic.loadMore();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(probeAttempts[800], 1);
+      expect(probeAttempts[801], 1);
+      expect(logic.state.galleries.map((g) => g.gid).toList(), [799, 801]);
+      expect(logic.state.contentFilterPendingCount, 0);
+
+      // Manual refresh clears page-local transient verdicts so g800 retries and passes!
+      failGid800 = false;
+      await logic.handleRefresh();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(probeAttempts[800], 2);
+      expect(logic.state.galleries.map((g) => g.gid).toList(), [799, 800]);
+
+      logic.onClose();
+    });
+
+    test('P1 #3: disabling Smart Full-Color Mode cancels queued probes in _probeSemaphore', () async {
+      final Completer<DetailPageInfo> blocker1 = Completer<DetailPageInfo>();
+      final Completer<DetailPageInfo> blocker2 = Completer<DetailPageInfo>();
+      final List<String> fetchedUrls = <String>[];
+
+      final SmartFullColorService service = SmartFullColorService(
+        maxConcurrentProbes: 2,
+        detailPageFetcher: (String url, int page) {
+          fetchedUrls.add(url);
+          if (url.contains('/901/')) {
+            return blocker1.future;
+          }
+          if (url.contains('/902/')) {
+            return blocker2.future;
+          }
+          throw StateError('Cancelled queued gallery should never be fetched: $url');
+        },
+        imageBytesFetcher: (_) async => Uint8List.fromList([1]),
+        spriteBatchAnalyzer: (_) async => <int, PageColorAnalysisResult>{},
+        cacheReader: () async => null,
+        cacheWriter: (_) async {},
+      );
+
+      preferenceSetting.enableSmartFullColorMode.value = true;
+
+      final _TestBasePageLogic logic = _TestBasePageLogic(
+        service: service,
+        pageFetcher: (_) async => GalleryPageInfo(
+          galleries: [
+            _makeGallery(gid: 901),
+            _makeGallery(gid: 902),
+            _makeGallery(gid: 903),
+            _makeGallery(gid: 904),
+          ],
+          nextGid: null,
+        ),
+      );
+      logic.onInit();
+
+      await logic.loadMore();
+      // 901 & 902 acquired permits; 903 & 904 are queued in semaphore
+      expect(fetchedUrls.length, 2);
+
+      // Turn off Smart Full-Color Mode -> bumps generation & prunes queued waiters!
+      preferenceSetting.enableSmartFullColorMode.value = false;
+      await Future<void>.delayed(Duration.zero);
+
+      // Complete active blockers; 903 & 904 MUST NOT fetch!
+      blocker1.complete(const DetailPageInfo(imageNoFrom: 0, imageNoTo: 0, imageCount: 0, currentPageNo: 1, pageCount: 1, thumbnails: []));
+      blocker2.complete(const DetailPageInfo(imageNoFrom: 0, imageNoTo: 0, imageCount: 0, currentPageNo: 1, pageCount: 1, thumbnails: []));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(fetchedUrls.length, 2);
+      expect(fetchedUrls.any((u) => u.contains('/903/') || u.contains('/904/')), isFalse);
+
+      logic.onClose();
     });
   });
 }
