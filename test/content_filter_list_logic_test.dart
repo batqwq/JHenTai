@@ -675,7 +675,8 @@ void main() {
       logic.onInit();
 
       await logic.loadMore();
-      // 901 & 902 acquired permits; 903 & 904 are queued in semaphore
+      // Let the 2 active permits enter detailPageFetcher while 903 & 904 wait in the semaphore queue
+      await Future<void>.delayed(Duration.zero);
       expect(fetchedUrls.length, 2);
 
       // Turn off Smart Full-Color Mode -> bumps generation & prunes queued waiters!
